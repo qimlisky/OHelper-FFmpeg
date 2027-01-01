@@ -19,7 +19,7 @@
 
 `.github/workflows/release.yml`：
 
-- 推送到 `main` / `develop` 或推送 `v*` 标签时自动编译；也可以手动 `workflow_dispatch`。
+- 推送到 `main` 或推送 `v*` 标签时自动编译；也可以手动 `workflow_dispatch`。
 - 每次都会上传 Actions 产物 `ffmpeg-8.1.4-win64-lgpl-shared.zip`。
 - 推送 `v*` 标签，或手动触发时填写 `tag`，会创建/更新对应 GitHub Release 并上传压缩包。
 - 压缩包包含：
@@ -28,11 +28,3 @@
   - `bin/x64/swscale-9.dll`
   - `bin/x64/swresample-6.dll`
   - `LICENSE.md`、`NOTICE.md`、`BUILD-INFO.txt`、`SHA256SUMS.txt`
-
-## 分支约定
-
-与 OHelper 仓库一致：
-
-- `develop-local`：本地开发分支，不推送。
-- `develop`：同步/测试分支。
-- `main`：稳定发布分支，标签发布从这里触发自动编译和 Release。
