@@ -4,11 +4,12 @@
 
 ## 构建内容
 
-- 源码：FFmpeg **8.1.4**，完整源码树放在本仓库 `ffmpeg-8.1.4/`
+- 当前构建版本：**8.1.4-1.0**（上游 FFmpeg 8.1.4 + 本仓库修订号）
+- 源码：FFmpeg 8.1.4，完整源码树固定放在本仓库 `ffmpeg/`（不再用版本号新建目录）
   - 对应上游源码包：`https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz`
-  - SHA-256：`8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac`
+  - 当前上游源码包 SHA-256：`8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac`
   - 源码保持上游原样，精简通过下方 `configure` 开关在构建时完成，方便直接查阅和对接
-- 构建版本：`8.1.4-x.x`（上游版本 + 本仓库修订号，例如 `8.1.4-1.0`），由工作流中的 `FFMPEG_PACKAGE_VERSION` 控制
+- 后续构建版本按 `8.1.4-x.x` 递增（例如 `8.1.4-1.1`），修改工作流的 `FFMPEG_PACKAGE_VERSION` 即可
 - 工具链：MSVC x64（GitHub Actions `windows-latest` + MSYS2 `make` / `nasm`）
 - 许可：**LGPL v2.1+**（未启用 `--enable-gpl` / `--enable-version3` / `--enable-nonfree`）
 - 只保留 OHelper 投屏真正的模块：
