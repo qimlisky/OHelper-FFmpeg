@@ -1,0 +1,218 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+      - develop
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '发布标签（留空只编译，不创建 Release；例如 v8.1.4）'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ffmpeg-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  FFMPEG_VERSION: '8.1.4'
+  FFMPEG_SOURCE_URL: 'https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz'
+  FFMPEG_SOURCE_SHA256: '8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac'
+
+jobs:
+  build:
+    name: 编译 FFmpeg（MSVC x64，LGPL 精简共享库）
+    runs-on: windows-latest
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7
+
+      - name: 下载并校验 FFmpeg 源码
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $archive = Join-Path $env:RUNNER_TEMP "ffmpeg-$env:FFMPEG_VERSION.tar.xz"
+          curl.exe -fsSL -o $archive $env:FFMPEG_SOURCE_URL
+          if ($LASTEXITCODE -ne 0) { throw "FFmpeg 源码下载失败（exit=$LASTEXITCODE）：$env:FFMPEG_SOURCE_URL" }
+          $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $env:FFMPEG_SOURCE_SHA256.ToLowerInvariant()) {
+            throw "FFmpeg 源码 SHA-256 不匹配：期望=$env:FFMPEG_SOURCE_SHA256，实际=$actual"
+          }
+          $srcRoot = Join-Path $env:GITHUB_WORKSPACE 'ffmpeg-src'
+          New-Item -ItemType Directory -Force -Path $srcRoot | Out-Null
+          tar.exe -xf $archive -C $srcRoot
+          $srcDir = Join-Path $srcRoot "ffmpeg-$env:FFMPEG_VERSION"
+          if (-not (Test-Path -LiteralPath (Join-Path $srcDir 'configure'))) {
+            throw "解压后未找到 configure：$srcDir"
+          }
+          Write-Host "FFmpeg 源码：$srcDir（sha256=$actual）"
+
+      - name: 配置 MSVC x64 环境
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: 安装 MSYS2（make / nasm）
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: make diffutils mingw-w64-x86_64-nasm
+
+      - name: 配置并编译 FFmpeg
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+
+          # MSYS2 的 /usr/bin/link.exe 会遮蔽 MSVC 的 link.exe，先把 cl.exe 所在目录放到 PATH 最前面。
+          MSVC_BIN="$(dirname "$(which cl.exe)")"
+          export PATH="$MSVC_BIN:$PATH"
+          echo "cl:   $(which cl.exe)"
+          echo "link: $(which link)"
+          echo "nasm: $(which nasm)"
+
+          cd "ffmpeg-src/ffmpeg-${FFMPEG_VERSION}"
+          ./configure \
+            --toolchain=msvc \
+            --arch=x86_64 \
+            --target-os=win32 \
+            --prefix="$PWD/build/ffmpeg-install" \
+            --enable-shared \
+            --disable-static \
+            --disable-programs \
+            --disable-doc \
+            --disable-debug \
+            --disable-network \
+            --disable-autodetect \
+            --disable-avdevice \
+            --disable-avformat \
+            --disable-avfilter \
+            --disable-everything \
+            --enable-d3d11va \
+            --enable-decoder=h264 \
+            --enable-parser=h264 \
+            --enable-hwaccel=h264_d3d11va \
+            --enable-hwaccel=h264_d3d11va2
+
+          make -j"$(nproc)"
+          make install
+
+      - name: 整理构建产物
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = $env:FFMPEG_VERSION
+          $installDir = Join-Path $env:GITHUB_WORKSPACE "ffmpeg-src\ffmpeg-$ver\build\ffmpeg-install"
+          $dist = Join-Path $env:GITHUB_WORKSPACE "dist\ffmpeg-$ver-win64-lgpl-shared"
+          $binDir = Join-Path $dist 'bin\x64'
+          New-Item -ItemType Directory -Force -Path $binDir | Out-Null
+
+          $required = @('avcodec-62.dll', 'avutil-60.dll', 'swscale-9.dll', 'swresample-6.dll')
+          foreach ($name in $required) {
+            $found = Get-ChildItem -LiteralPath $installDir -Recurse -File -Filter $name | Select-Object -First 1
+            if (-not $found) { throw "构建产物中缺少 $name（查找目录：$installDir）" }
+            Copy-Item -LiteralPath $found.FullName -Destination (Join-Path $binDir $name) -Force
+            Write-Host "$name  $([math]::Round($found.Length / 1MB, 2)) MB"
+          }
+
+          Copy-Item -LiteralPath (Join-Path $env:GITHUB_WORKSPACE "ffmpeg-src\ffmpeg-$ver\LICENSE.md") -Destination (Join-Path $dist 'LICENSE.md') -Force
+          Copy-Item -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'NOTICE.md') -Destination (Join-Path $dist 'NOTICE.md') -Force
+
+          $buildInfo = @"
+          FFmpeg 版本: $ver
+          源码地址: $env:FFMPEG_SOURCE_URL
+          源码 SHA-256: $env:FFMPEG_SOURCE_SHA256
+          构建工具链: MSVC x64（GitHub Actions windows-latest）
+          许可: LGPL v2.1+（未启用 --enable-gpl / --enable-version3 / --enable-nonfree）
+          模块: avcodec-62 / avutil-60 / swscale-9 / swresample-6
+          功能: H.264 解码、D3D11VA 硬件加速（h264_d3d11va / h264_d3d11va2）、swscale、swresample
+          配置: --enable-shared --disable-static --disable-programs --disable-doc --disable-debug --disable-network --disable-autodetect --disable-avdevice --disable-avformat --disable-avfilter --disable-everything --enable-d3d11va --enable-decoder=h264 --enable-parser=h264 --enable-hwaccel=h264_d3d11va --enable-hwaccel=h264_d3d11va2
+          "@
+          Set-Content -LiteralPath (Join-Path $dist 'BUILD-INFO.txt') -Value $buildInfo -Encoding utf8
+
+          $lines = Get-ChildItem -LiteralPath $dist -Recurse -File |
+            Where-Object { $_.Name -ne 'SHA256SUMS.txt' } |
+            ForEach-Object {
+              $rel = [IO.Path]::GetRelativePath($dist, $_.FullName).Replace('\', '/')
+              $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+              "$hash  $rel"
+            } | Sort-Object
+          Set-Content -LiteralPath (Join-Path $dist 'SHA256SUMS.txt') -Value $lines -Encoding ascii
+
+          $zip = Join-Path $env:GITHUB_WORKSPACE "dist\ffmpeg-$ver-win64-lgpl-shared.zip"
+          Compress-Archive -Path (Join-Path $dist '*') -DestinationPath $zip -Force
+          Get-ChildItem -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'dist') | Select-Object Name, Length
+
+      - name: 上传编译产物
+        uses: actions/upload-artifact@v7
+        with:
+          name: ffmpeg-${{ env.FFMPEG_VERSION }}-win64-lgpl-shared
+          path: dist/ffmpeg-${{ env.FFMPEG_VERSION }}-win64-lgpl-shared.zip
+          if-no-files-found: error
+
+      - name: 发布 Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $tag = ''
+          if ('${{ github.ref_type }}' -eq 'tag') {
+            $tag = '${{ github.ref_name }}'
+          } elseif ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch' -and $env:INPUT_TAG) {
+            $tag = $env:INPUT_TAG.Trim()
+          }
+          if (-not $tag) {
+            Write-Host '非标签触发且未填写发布标签：仅上传 Actions 产物，不创建 Release。'
+            exit 0
+          }
+
+          $ver = $env:FFMPEG_VERSION
+          $zip = "dist/ffmpeg-$ver-win64-lgpl-shared.zip"
+          $notes = @"
+          FFmpeg $ver 精简 LGPL 共享库（win64，MSVC x64）。
+
+          包含：
+          - bin/x64/avcodec-62.dll
+          - bin/x64/avutil-60.dll
+          - bin/x64/swscale-9.dll
+          - bin/x64/swresample-6.dll
+          - LICENSE.md、NOTICE.md、BUILD-INFO.txt、SHA256SUMS.txt
+
+          源码：$env:FFMPEG_SOURCE_URL
+          源码 SHA-256：$env:FFMPEG_SOURCE_SHA256
+          许可：LGPL v2.1+（未启用 GPL / nonfree）
+          "@
+          $notesFile = Join-Path $env:RUNNER_TEMP 'release-notes.txt'
+          Set-Content -LiteralPath $notesFile -Value $notes -Encoding utf8
+
+          & gh release view $tag --json tagName *> $null
+          $releaseExists = $LASTEXITCODE -eq 0
+          $LASTEXITCODE = 0
+          & git rev-parse -q --verify "refs/tags/$tag" *> $null
+          $tagExists = $LASTEXITCODE -eq 0
+          $LASTEXITCODE = 0
+          if ($releaseExists) {
+            & gh release upload $tag $zip --clobber
+            if ($LASTEXITCODE -ne 0) { throw "上传 Release 资产失败（exit=$LASTEXITCODE）" }
+            & gh release edit $tag --notes-file $notesFile
+            if ($LASTEXITCODE -ne 0) { throw "更新 Release 说明失败（exit=$LASTEXITCODE）" }
+          } elseif ($tagExists) {
+            & gh release create $tag $zip --title "FFmpeg $ver (LGPL shared, win64)" --notes-file $notesFile
+            if ($LASTEXITCODE -ne 0) { throw "创建 Release 失败（exit=$LASTEXITCODE）" }
+          } else {
+            & gh release create $tag $zip --target $env:GITHUB_SHA --title "FFmpeg $ver (LGPL shared, win64)" --notes-file $notesFile
+            if ($LASTEXITCODE -ne 0) { throw "创建 Release 失败（exit=$LASTEXITCODE）" }
+          }
+          Write-Host "Release 已完成：$tag"
