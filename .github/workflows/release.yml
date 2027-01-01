@@ -157,7 +157,7 @@ jobs:
             CONFIG_WEBP_DECODER \
             CONFIG_VP8_DECODER
           do
-            grep -q "^#define $sym 1" config.h || {
+            grep -q "^#define $sym 1" config.h config_components.h || {
               echo "configure 未启用必需项：$sym" >&2
               exit 1
             }
