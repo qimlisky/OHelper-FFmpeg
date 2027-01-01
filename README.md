@@ -4,12 +4,15 @@
 
 ## 构建内容
 
-- 源码：FFmpeg **8.1.4**（`https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz`）
+- 源码：FFmpeg **8.1.4**，完整源码树放在本仓库 `ffmpeg-8.1.4/`
+  - 对应上游源码包：`https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz`
   - SHA-256：`8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac`
+  - 源码保持上游原样，精简通过下方 `configure` 开关在构建时完成，方便直接查阅和对接
+- 构建版本：`8.1.4-x.x`（上游版本 + 本仓库修订号，例如 `8.1.4-1.0`），由工作流中的 `FFMPEG_PACKAGE_VERSION` 控制
 - 工具链：MSVC x64（GitHub Actions `windows-latest` + MSYS2 `make` / `nasm`）
 - 许可：**LGPL v2.1+**（未启用 `--enable-gpl` / `--enable-version3` / `--enable-nonfree`）
 - 只保留 OHelper 投屏真正的模块：
-  - `avcodec-62.dll`：H.264 解码 + D3D11VA 硬解（`h264_d3d11va` / `h264_d3d11va2`）
+  - `avcodec-62.dll`：H.264 解码 + D3D11VA 硬解（`h264_d3d11va` / `h264_d3d11va2`）+ WebP 图标解码（`webp` / `vp8`）
   - `avutil-60.dll`
   - `swscale-9.dll`：YUV420P / NV12 → BGRA 转换
   - `swresample-6.dll`：预留音频重采样
