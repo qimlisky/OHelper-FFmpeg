@@ -36,10 +36,14 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $srcDir = Join-Path $env:GITHUB_WORKSPACE $env:FFMPEG_SOURCE_DIR
-          foreach ($file in @('configure', 'LICENSE.md')) {
+          foreach ($file in @('configure', 'LICENSE.md', 'VERSION')) {
             if (-not (Test-Path -LiteralPath (Join-Path $srcDir $file))) {
               throw "仓库内缺少 FFmpeg 源码文件：$file（目录：$srcDir）"
             }
+          }
+          $sourceVer = (Get-Content -LiteralPath (Join-Path $srcDir 'VERSION') -Raw).Trim()
+          if ($sourceVer -ne $env:FFMPEG_VERSION) {
+            throw "仓库内 FFmpeg 源码版本与工作流不一致：VERSION=$sourceVer，FFMPEG_VERSION=$env:FFMPEG_VERSION"
           }
           $prefix = "${env:FFMPEG_VERSION}-"
           if (-not $env:FFMPEG_PACKAGE_VERSION.StartsWith($prefix)) {
@@ -87,6 +91,7 @@ jobs:
           fi
 
           cd "$FFMPEG_SOURCE_DIR"
+          chmod +x ./configure ./ffbuild/*.sh
           bash ./configure \
             --toolchain=msvc \
             --arch=x86_64 \
@@ -114,6 +119,7 @@ jobs:
           # 确认关键解码器/硬解确实编进去了，避免 configure 静默回退成不完整构建
           for sym in \
             CONFIG_H264_DECODER \
+            CONFIG_H264_PARSER \
             CONFIG_H264_D3D11VA_HWACCEL \
             CONFIG_H264_D3D11VA2_HWACCEL \
             CONFIG_D3D11VA \
@@ -149,6 +155,8 @@ jobs:
           }
 
           Copy-Item -LiteralPath (Join-Path $env:GITHUB_WORKSPACE "$($env:FFMPEG_SOURCE_DIR)\LICENSE.md") -Destination (Join-Path $dist 'LICENSE.md') -Force
+          Copy-Item -LiteralPath (Join-Path $env:GITHUB_WORKSPACE "$($env:FFMPEG_SOURCE_DIR)\COPYING.LGPLv2.1") -Destination (Join-Path $dist 'COPYING.LGPLv2.1') -Force
+          Copy-Item -LiteralPath (Join-Path $env:GITHUB_WORKSPACE "$($env:FFMPEG_SOURCE_DIR)\COPYING.LGPLv3") -Destination (Join-Path $dist 'COPYING.LGPLv3') -Force
           Copy-Item -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'NOTICE.md') -Destination (Join-Path $dist 'NOTICE.md') -Force
 
           $buildInfo = @"
@@ -216,7 +224,7 @@ jobs:
           - bin/x64/avutil-60.dll
           - bin/x64/swscale-9.dll
           - bin/x64/swresample-6.dll
-          - LICENSE.md、NOTICE.md、BUILD-INFO.txt、SHA256SUMS.txt
+          - LICENSE.md、COPYING.LGPLv2.1、COPYING.LGPLv3、NOTICE.md、BUILD-INFO.txt、SHA256SUMS.txt
 
           源码：仓库内 $env:FFMPEG_SOURCE_DIR/（上游源码包 $env:FFMPEG_SOURCE_URL）
           源码 SHA-256：$env:FFMPEG_SOURCE_SHA256
