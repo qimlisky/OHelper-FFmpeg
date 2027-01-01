@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: '发布标签（留空只编译，不创建 Release；例如 v8.1.4）'
+        description: '发布标签（留空只编译，不创建 Release；例如 v8.1.4-1.0）'
         required: false
         default: ''
 
@@ -17,6 +17,8 @@ concurrency:
 
 env:
   FFMPEG_VERSION: '8.1.4'
+  FFMPEG_PACKAGE_VERSION: '8.1.4-1.0'
+  FFMPEG_SOURCE_DIR: 'ffmpeg-8.1.4'
   FFMPEG_SOURCE_URL: 'https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz'
   FFMPEG_SOURCE_SHA256: '8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac'
 
@@ -29,26 +31,25 @@ jobs:
       - name: 检出代码
         uses: actions/checkout@v7
 
-      - name: 下载并校验 FFmpeg 源码
+      - name: 检查仓库内 FFmpeg 源码
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $ProgressPreference = 'SilentlyContinue'
-          $archive = Join-Path $env:RUNNER_TEMP "ffmpeg-$env:FFMPEG_VERSION.tar.xz"
-          curl.exe -fsSL -o $archive $env:FFMPEG_SOURCE_URL
-          if ($LASTEXITCODE -ne 0) { throw "FFmpeg 源码下载失败（exit=$LASTEXITCODE）：$env:FFMPEG_SOURCE_URL" }
-          $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($actual -ne $env:FFMPEG_SOURCE_SHA256.ToLowerInvariant()) {
-            throw "FFmpeg 源码 SHA-256 不匹配：期望=$env:FFMPEG_SOURCE_SHA256，实际=$actual"
+          $srcDir = Join-Path $env:GITHUB_WORKSPACE $env:FFMPEG_SOURCE_DIR
+          foreach ($file in @('configure', 'LICENSE.md')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $srcDir $file))) {
+              throw "仓库内缺少 FFmpeg 源码文件：$file（目录：$srcDir）"
+            }
           }
-          $srcRoot = Join-Path $env:GITHUB_WORKSPACE 'ffmpeg-src'
-          New-Item -ItemType Directory -Force -Path $srcRoot | Out-Null
-          tar.exe -xf $archive -C $srcRoot
-          $srcDir = Join-Path $srcRoot "ffmpeg-$env:FFMPEG_VERSION"
-          if (-not (Test-Path -LiteralPath (Join-Path $srcDir 'configure'))) {
-            throw "解压后未找到 configure：$srcDir"
+          $prefix = "${env:FFMPEG_VERSION}-"
+          if (-not $env:FFMPEG_PACKAGE_VERSION.StartsWith($prefix)) {
+            throw "FFMPEG_PACKAGE_VERSION 应以 $prefix 开头，例如 ${prefix}1.0；当前=$env:FFMPEG_PACKAGE_VERSION"
           }
-          Write-Host "FFmpeg 源码：$srcDir（sha256=$actual）"
+          $revision = $env:FFMPEG_PACKAGE_VERSION.Substring($prefix.Length)
+          if ($revision -notmatch '^[0-9]+\.[0-9]+$') {
+            throw "FFMPEG_PACKAGE_VERSION 修订号格式应为 8.1.4-1.0（上游版本-主.次）：$env:FFMPEG_PACKAGE_VERSION"
+          }
+          Write-Host "FFmpeg 源码：$srcDir（上游 $env:FFMPEG_VERSION，构建版本 $env:FFMPEG_PACKAGE_VERSION）"
 
       - name: 配置 MSVC x64 环境
         uses: ilammy/msvc-dev-cmd@v1
@@ -80,8 +81,13 @@ jobs:
           echo "link: $(which link)"
           echo "nasm: $(which nasm)"
 
-          cd "ffmpeg-src/ffmpeg-${FFMPEG_VERSION}"
-          ./configure \
+          if [ ! -f "$FFMPEG_SOURCE_DIR/configure" ]; then
+            echo "仓库内未找到 FFmpeg 源码：$FFMPEG_SOURCE_DIR/configure" >&2
+            exit 1
+          fi
+
+          cd "$FFMPEG_SOURCE_DIR"
+          bash ./configure \
             --toolchain=msvc \
             --arch=x86_64 \
             --target-os=win32 \
@@ -99,9 +105,26 @@ jobs:
             --disable-everything \
             --enable-d3d11va \
             --enable-decoder=h264 \
+            --enable-decoder=webp \
+            --enable-decoder=vp8 \
             --enable-parser=h264 \
             --enable-hwaccel=h264_d3d11va \
             --enable-hwaccel=h264_d3d11va2
+
+          # 确认关键解码器/硬解确实编进去了，避免 configure 静默回退成不完整构建
+          for sym in \
+            CONFIG_H264_DECODER \
+            CONFIG_H264_D3D11VA_HWACCEL \
+            CONFIG_H264_D3D11VA2_HWACCEL \
+            CONFIG_D3D11VA \
+            CONFIG_WEBP_DECODER \
+            CONFIG_VP8_DECODER
+          do
+            grep -q "^#define $sym 1" config.h || {
+              echo "configure 未启用必需项：$sym" >&2
+              exit 1
+            }
+          done
 
           make -j"$(nproc)"
           make install
@@ -110,9 +133,10 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $ver = $env:FFMPEG_VERSION
-          $installDir = Join-Path $env:GITHUB_WORKSPACE "ffmpeg-src\ffmpeg-$ver\build\ffmpeg-install"
-          $dist = Join-Path $env:GITHUB_WORKSPACE "dist\ffmpeg-$ver-win64-lgpl-shared"
+          $upstreamVer = $env:FFMPEG_VERSION
+          $packageVer = $env:FFMPEG_PACKAGE_VERSION
+          $installDir = Join-Path $env:GITHUB_WORKSPACE "$($env:FFMPEG_SOURCE_DIR)\build\ffmpeg-install"
+          $dist = Join-Path $env:GITHUB_WORKSPACE "dist\ffmpeg-$packageVer-win64-lgpl-shared"
           $binDir = Join-Path $dist 'bin\x64'
           New-Item -ItemType Directory -Force -Path $binDir | Out-Null
 
@@ -124,18 +148,18 @@ jobs:
             Write-Host "$name  $([math]::Round($found.Length / 1MB, 2)) MB"
           }
 
-          Copy-Item -LiteralPath (Join-Path $env:GITHUB_WORKSPACE "ffmpeg-src\ffmpeg-$ver\LICENSE.md") -Destination (Join-Path $dist 'LICENSE.md') -Force
+          Copy-Item -LiteralPath (Join-Path $env:GITHUB_WORKSPACE "$($env:FFMPEG_SOURCE_DIR)\LICENSE.md") -Destination (Join-Path $dist 'LICENSE.md') -Force
           Copy-Item -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'NOTICE.md') -Destination (Join-Path $dist 'NOTICE.md') -Force
 
           $buildInfo = @"
-          FFmpeg 版本: $ver
-          源码地址: $env:FFMPEG_SOURCE_URL
-          源码 SHA-256: $env:FFMPEG_SOURCE_SHA256
+          FFmpeg 上游版本: $upstreamVer
+          构建版本: $packageVer
+          源码位置: 仓库内 $env:FFMPEG_SOURCE_DIR/（上游源码包 $env:FFMPEG_SOURCE_URL，SHA-256 $env:FFMPEG_SOURCE_SHA256）
           构建工具链: MSVC x64（GitHub Actions windows-latest）
           许可: LGPL v2.1+（未启用 --enable-gpl / --enable-version3 / --enable-nonfree）
           模块: avcodec-62 / avutil-60 / swscale-9 / swresample-6
-          功能: H.264 解码、D3D11VA 硬件加速（h264_d3d11va / h264_d3d11va2）、swscale、swresample
-          配置: --enable-shared --disable-static --disable-programs --disable-doc --disable-debug --disable-network --disable-autodetect --disable-avdevice --disable-avformat --disable-avfilter --disable-everything --enable-d3d11va --enable-decoder=h264 --enable-parser=h264 --enable-hwaccel=h264_d3d11va --enable-hwaccel=h264_d3d11va2
+          功能: H.264 解码、D3D11VA 硬件加速（h264_d3d11va / h264_d3d11va2）、WebP 图标解码（webp / vp8）、swscale、swresample
+          配置: --enable-shared --disable-static --disable-programs --disable-doc --disable-debug --disable-network --disable-autodetect --disable-avdevice --disable-avformat --disable-avfilter --disable-everything --enable-d3d11va --enable-decoder=h264 --enable-decoder=webp --enable-decoder=vp8 --enable-parser=h264 --enable-hwaccel=h264_d3d11va --enable-hwaccel=h264_d3d11va2
           "@
           Set-Content -LiteralPath (Join-Path $dist 'BUILD-INFO.txt') -Value $buildInfo -Encoding utf8
 
@@ -148,15 +172,15 @@ jobs:
             } | Sort-Object
           Set-Content -LiteralPath (Join-Path $dist 'SHA256SUMS.txt') -Value $lines -Encoding ascii
 
-          $zip = Join-Path $env:GITHUB_WORKSPACE "dist\ffmpeg-$ver-win64-lgpl-shared.zip"
+          $zip = Join-Path $env:GITHUB_WORKSPACE "dist\ffmpeg-$packageVer-win64-lgpl-shared.zip"
           Compress-Archive -Path (Join-Path $dist '*') -DestinationPath $zip -Force
           Get-ChildItem -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'dist') | Select-Object Name, Length
 
       - name: 上传编译产物
         uses: actions/upload-artifact@v7
         with:
-          name: ffmpeg-${{ env.FFMPEG_VERSION }}-win64-lgpl-shared
-          path: dist/ffmpeg-${{ env.FFMPEG_VERSION }}-win64-lgpl-shared.zip
+          name: ffmpeg-${{ env.FFMPEG_PACKAGE_VERSION }}-win64-lgpl-shared
+          path: dist/ffmpeg-${{ env.FFMPEG_PACKAGE_VERSION }}-win64-lgpl-shared.zip
           if-no-files-found: error
           overwrite: true
 
@@ -180,11 +204,13 @@ jobs:
             throw "发布标签格式无效：$tag"
           }
 
-          $ver = $env:FFMPEG_VERSION
+          $upstreamVer = $env:FFMPEG_VERSION
+          $ver = $env:FFMPEG_PACKAGE_VERSION
           $zip = "dist/ffmpeg-$ver-win64-lgpl-shared.zip"
           $notes = @"
           FFmpeg $ver 精简 LGPL 共享库（win64，MSVC x64）。
 
+          上游 FFmpeg 版本：$upstreamVer
           包含：
           - bin/x64/avcodec-62.dll
           - bin/x64/avutil-60.dll
@@ -192,7 +218,7 @@ jobs:
           - bin/x64/swresample-6.dll
           - LICENSE.md、NOTICE.md、BUILD-INFO.txt、SHA256SUMS.txt
 
-          源码：$env:FFMPEG_SOURCE_URL
+          源码：仓库内 $env:FFMPEG_SOURCE_DIR/（上游源码包 $env:FFMPEG_SOURCE_URL）
           源码 SHA-256：$env:FFMPEG_SOURCE_SHA256
           许可：LGPL v2.1+（未启用 GPL / nonfree）
           "@
