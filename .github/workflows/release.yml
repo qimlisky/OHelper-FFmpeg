@@ -33,6 +33,8 @@ jobs:
 
       - name: 检查仓库内 FFmpeg 源码
         shell: pwsh
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
           $ErrorActionPreference = 'Stop'
           $srcDir = Join-Path $env:GITHUB_WORKSPACE $env:FFMPEG_SOURCE_DIR
@@ -52,6 +54,16 @@ jobs:
           $revision = $env:FFMPEG_PACKAGE_VERSION.Substring($prefix.Length)
           if ($revision -notmatch '^[0-9]+\.[0-9]+$') {
             throw "FFMPEG_PACKAGE_VERSION 修订号格式应为 8.1.4-1.0（上游版本-主.次）：$env:FFMPEG_PACKAGE_VERSION"
+          }
+          if ($env:INPUT_TAG) {
+            $tag = $env:INPUT_TAG.Trim()
+            if ($tag -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') {
+              throw "发布标签格式无效：$tag"
+            }
+            $expectedTag = "v$($env:FFMPEG_PACKAGE_VERSION)"
+            if ($tag -ne $expectedTag) {
+              throw "发布标签必须与包版本一致：期望 $expectedTag，实际 $tag（如需发布新标签，请先更新工作流里的 FFMPEG_PACKAGE_VERSION）"
+            }
           }
           Write-Host "FFmpeg 源码：$srcDir（上游 $env:FFMPEG_VERSION，构建版本 $env:FFMPEG_PACKAGE_VERSION）"
 
