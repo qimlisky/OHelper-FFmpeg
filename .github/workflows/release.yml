@@ -3,11 +3,11 @@ name: Release
 on:
   workflow_dispatch:
     inputs:
-      package_version:
-        description: '本地构建版本（格式：上游版本-主.次，例如 8.1.4-1.0）'
+      revision:
+        description: '本地构建小版本（例如 1.0；自动拼接为 上游版本-小版本）'
         required: false
         type: string
-        default: '8.1.4-1.0'
+        default: '1.0'
       tag:
         description: '发布标签（留空只编译，不创建 Release；例如 v8.1.4-1.0）'
         required: false
@@ -22,7 +22,6 @@ concurrency:
 
 env:
   FFMPEG_VERSION: '8.1.4'
-  FFMPEG_PACKAGE_VERSION: ${{ inputs.package_version || '8.1.4-1.0' }}
   FFMPEG_SOURCE_DIR: 'ffmpeg'
   FFMPEG_SOURCE_URL: 'https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz'
   FFMPEG_SOURCE_SHA256: '8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac'
@@ -39,6 +38,7 @@ jobs:
       - name: 检查仓库内 FFmpeg 源码
         shell: pwsh
         env:
+          INPUT_REVISION: ${{ inputs.revision }}
           INPUT_TAG: ${{ inputs.tag }}
         run: |
           $ErrorActionPreference = 'Stop'
@@ -52,25 +52,24 @@ jobs:
           if ($sourceVer -ne $env:FFMPEG_VERSION) {
             throw "仓库内 FFmpeg 源码版本与工作流不一致：VERSION=$sourceVer，FFMPEG_VERSION=$env:FFMPEG_VERSION"
           }
-          $prefix = "${env:FFMPEG_VERSION}-"
-          if (-not $env:FFMPEG_PACKAGE_VERSION.StartsWith($prefix)) {
-            throw "FFMPEG_PACKAGE_VERSION 应以 $prefix 开头，例如 ${prefix}1.0；当前=$env:FFMPEG_PACKAGE_VERSION"
-          }
-          $revision = $env:FFMPEG_PACKAGE_VERSION.Substring($prefix.Length)
+          $revision = $env:INPUT_REVISION.Trim()
+          if (-not $revision) { $revision = '1.0' }
           if ($revision -notmatch '^[0-9]+\.[0-9]+$') {
-            throw "本地构建版本修订号格式应为 ${env:FFMPEG_VERSION}-主.次（例如 ${env:FFMPEG_VERSION}-1.0）：$env:FFMPEG_PACKAGE_VERSION"
+            throw "本地构建小版本格式应为 主.次（例如 1.0）：$revision"
           }
+          $packageVer = "$($env:FFMPEG_VERSION)-$revision"
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "FFMPEG_PACKAGE_VERSION=$packageVer" -Encoding utf8
           if ($env:INPUT_TAG) {
             $tag = $env:INPUT_TAG.Trim()
             if ($tag -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') {
               throw "发布标签格式无效：$tag"
             }
-            $expectedTag = "v$($env:FFMPEG_PACKAGE_VERSION)"
+            $expectedTag = "v$packageVer"
             if ($tag -ne $expectedTag) {
-              throw "发布标签必须与包版本一致：期望 $expectedTag，实际 $tag（如需发布新标签，请填写匹配的 package_version 和 tag）"
+              throw "发布标签必须与包版本一致：期望 $expectedTag，实际 $tag（如需发布新标签，请填写匹配的 revision 和 tag）"
             }
           }
-          Write-Host "FFmpeg 源码：$srcDir（上游 $env:FFMPEG_VERSION，构建版本 $env:FFMPEG_PACKAGE_VERSION）"
+          Write-Host "FFmpeg 源码：$srcDir（上游 $env:FFMPEG_VERSION，构建版本 $packageVer）"
 
       - name: 配置 MSVC x64 环境
         uses: ilammy/msvc-dev-cmd@v1
