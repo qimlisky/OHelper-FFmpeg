@@ -18,7 +18,7 @@ concurrency:
 env:
   FFMPEG_VERSION: '8.1.4'
   FFMPEG_PACKAGE_VERSION: '8.1.4-1.0'
-  FFMPEG_SOURCE_DIR: 'ffmpeg-8.1.4'
+  FFMPEG_SOURCE_DIR: 'ffmpeg'
   FFMPEG_SOURCE_URL: 'https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz'
   FFMPEG_SOURCE_SHA256: '8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac'
 
