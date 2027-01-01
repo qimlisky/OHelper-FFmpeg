@@ -12,6 +12,7 @@
 - 后续构建版本按 `8.1.4-x.x` 递增（例如 `8.1.4-1.1`），修改工作流的 `FFMPEG_PACKAGE_VERSION` 即可
 - 工具链：MSVC x64（GitHub Actions `windows-latest` + MSYS2 `make` / `nasm`）
 - 许可：**LGPL v2.1+**（未启用 `--enable-gpl` / `--enable-version3` / `--enable-nonfree`）
+  - 仓库内源码保持上游原样，源码中各文件许可见 `ffmpeg/LICENSE.md`、`ffmpeg/COPYING.*`；本仓库构建的共享库未启用 GPL 部分
 - 只保留 OHelper 投屏真正的模块：
   - `avcodec-62.dll`：H.264 解码 + D3D11VA 硬解（`h264_d3d11va` / `h264_d3d11va2`）+ WebP 图标解码（`webp` / `vp8`）
   - `avutil-60.dll`

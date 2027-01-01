@@ -9,6 +9,7 @@
 - 当前上游源码包 SHA-256：`8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac`
 - 未启用 `--enable-gpl`、`--enable-version3`、`--enable-nonfree`
 - 仅启用 H.264 / WebP 解码、D3D11VA 硬件加速、swscale、swresample 等所需功能
-- 动态链接使用，未修改 FFmpeg 源代码；FFmpeg 许可证见仓库内 `ffmpeg/LICENSE.md`
+- 动态链接使用，未修改 FFmpeg 源代码；FFmpeg 许可证见仓库内 `ffmpeg/LICENSE.md`、`ffmpeg/COPYING.LGPLv2.1`、`ffmpeg/COPYING.LGPLv3`
+  - 仓库内源码文件各依上游许可（多数为 LGPL v2.1+，另有少量 GPL/BSD/MIT 文件）；发布压缩包只包含 LGPL 许可文本和本构建的 LGPL 共享库
 
 FFmpeg 项目主页：<https://ffmpeg.org>；许可说明：<https://ffmpeg.org/legal.html>。
