@@ -18,3 +18,18 @@
   - `swscale-9.dll`：YUV420P / NV12 → BGRA 转换
   - `swresample-6.dll`：预留音频重采样
 - 不构建 `avformat` / `avfilter` / `avdevice` 和命令行程序。
+
+## 发布包清单
+
+`ffmpeg-<上游版本>-<本地版本>-win64.zip` 包含：
+
+- `bin/x64/avcodec-62.dll`
+- `bin/x64/avutil-60.dll`
+- `bin/x64/swscale-9.dll`
+- `bin/x64/swresample-6.dll`
+- `LICENSE.md`
+- `COPYING.LGPLv2.1`
+- `COPYING.LGPLv3`
+- `NOTICE.md`
+- `BUILD-INFO.txt`
+- `SHA256SUMS.txt`
