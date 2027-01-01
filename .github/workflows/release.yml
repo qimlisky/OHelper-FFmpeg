@@ -3,15 +3,14 @@ name: Release
 on:
   workflow_dispatch:
     inputs:
-      revision:
-        description: '本地构建小版本（例如 1.0；自动拼接为 上游版本-小版本）'
-        required: false
-        type: string
-        default: '1.0'
-      tag:
-        description: '发布标签（留空只编译，不创建 Release；例如 v8.1.4-1.0）'
-        required: false
-        default: ''
+      bump:
+        description: '本地构建版本递增：minor=小版本（如 1.0 → 1.1）/ major=大版本（如 1.0 → 2.0）'
+        required: true
+        default: minor
+        type: choice
+        options:
+          - minor
+          - major
 
 permissions:
   contents: write
@@ -34,12 +33,42 @@ jobs:
     steps:
       - name: 检出代码
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: 计算本地构建版本
+        shell: pwsh
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git fetch --tags --force
+          $prefix = "v$($env:FFMPEG_VERSION)-"
+          $latestTag = git tag --list "v$($env:FFMPEG_VERSION)-*" --sort=-v:refname | Select-Object -First 1
+          if ($latestTag) {
+            $latestRevision = $latestTag.Substring($prefix.Length)
+            if ($latestRevision -notmatch '^(\d+)\.(\d+)$') {
+              throw "最新标签格式无效：$latestTag"
+            }
+            $major = [int]$Matches[1]
+            $minor = [int]$Matches[2]
+            switch ($env:BUMP) {
+              'major' { $major += 1; $minor = 0 }
+              default { $minor += 1 }
+            }
+            $newRevision = "$major.$minor"
+          } else {
+            # 还没有当前上游版本的发布标签时，首次版本从 1.0 开始
+            $newRevision = '1.0'
+          }
+          $packageVer = "$($env:FFMPEG_VERSION)-$newRevision"
+          $tag = "v$packageVer"
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "FFMPEG_PACKAGE_VERSION=$packageVer" -Encoding utf8
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "FFMPEG_TAG=$tag" -Encoding utf8
+          Write-Host "上游版本=$env:FFMPEG_VERSION，递增=$env:BUMP，上一标签=$latestTag → 新版本=$packageVer（标签=$tag）"
 
       - name: 检查仓库内 FFmpeg 源码
         shell: pwsh
-        env:
-          INPUT_REVISION: ${{ inputs.revision }}
-          INPUT_TAG: ${{ inputs.tag }}
         run: |
           $ErrorActionPreference = 'Stop'
           $srcDir = Join-Path $env:GITHUB_WORKSPACE $env:FFMPEG_SOURCE_DIR
@@ -52,24 +81,10 @@ jobs:
           if ($sourceVer -ne $env:FFMPEG_VERSION) {
             throw "仓库内 FFmpeg 源码版本与工作流不一致：VERSION=$sourceVer，FFMPEG_VERSION=$env:FFMPEG_VERSION"
           }
-          $revision = $env:INPUT_REVISION.Trim()
-          if (-not $revision) { $revision = '1.0' }
-          if ($revision -notmatch '^[0-9]+\.[0-9]+$') {
-            throw "本地构建小版本格式应为 主.次（例如 1.0）：$revision"
+          if (-not $env:FFMPEG_PACKAGE_VERSION -or -not $env:FFMPEG_TAG) {
+            throw "未计算出本地构建版本或发布标签"
           }
-          $packageVer = "$($env:FFMPEG_VERSION)-$revision"
-          Add-Content -LiteralPath $env:GITHUB_ENV -Value "FFMPEG_PACKAGE_VERSION=$packageVer" -Encoding utf8
-          if ($env:INPUT_TAG) {
-            $tag = $env:INPUT_TAG.Trim()
-            if ($tag -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') {
-              throw "发布标签格式无效：$tag"
-            }
-            $expectedTag = "v$packageVer"
-            if ($tag -ne $expectedTag) {
-              throw "发布标签必须与包版本一致：期望 $expectedTag，实际 $tag（如需发布新标签，请填写匹配的 revision 和 tag）"
-            }
-          }
-          Write-Host "FFmpeg 源码：$srcDir（上游 $env:FFMPEG_VERSION，构建版本 $packageVer）"
+          Write-Host "FFmpeg 源码：$srcDir（上游 $env:FFMPEG_VERSION，构建版本 $env:FFMPEG_PACKAGE_VERSION，标签 $env:FFMPEG_TAG）"
 
       - name: 配置 MSVC x64 环境
         uses: ilammy/msvc-dev-cmd@v1
@@ -212,20 +227,12 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          INPUT_TAG: ${{ inputs.tag }}
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $false
-          $tag = ''
-          if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch' -and $env:INPUT_TAG) {
-            $tag = $env:INPUT_TAG.Trim()
-          }
+          $tag = $env:FFMPEG_TAG
           if (-not $tag) {
-            Write-Host '未填写发布标签：仅上传 Actions 产物，不创建 Release。'
-            exit 0
-          }
-          if ($tag -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') {
-            throw "发布标签格式无效：$tag"
+            throw '未计算出发布标签'
           }
 
           $upstreamVer = $env:FFMPEG_VERSION
@@ -249,22 +256,6 @@ jobs:
           $notesFile = Join-Path $env:RUNNER_TEMP 'release-notes.txt'
           Set-Content -LiteralPath $notesFile -Value $notes -Encoding utf8
 
-          & gh release view $tag --json tagName *> $null
-          $releaseExists = $LASTEXITCODE -eq 0
-          $LASTEXITCODE = 0
-          & git ls-remote --exit-code --tags origin "refs/tags/$tag" *> $null
-          $tagExists = $LASTEXITCODE -eq 0
-          $LASTEXITCODE = 0
-          if ($releaseExists) {
-            & gh release upload $tag $zip --clobber
-            if ($LASTEXITCODE -ne 0) { throw "上传 Release 资产失败（exit=$LASTEXITCODE）" }
-            & gh release edit $tag --notes-file $notesFile
-            if ($LASTEXITCODE -ne 0) { throw "更新 Release 说明失败（exit=$LASTEXITCODE）" }
-          } elseif ($tagExists) {
-            & gh release create $tag $zip --title "FFmpeg $ver (LGPL shared, win64)" --notes-file $notesFile
-            if ($LASTEXITCODE -ne 0) { throw "创建 Release 失败（exit=$LASTEXITCODE）" }
-          } else {
-            & gh release create $tag $zip --target $env:GITHUB_SHA --title "FFmpeg $ver (LGPL shared, win64)" --notes-file $notesFile
-            if ($LASTEXITCODE -ne 0) { throw "创建 Release 失败（exit=$LASTEXITCODE）" }
-          }
+          & gh release create $tag $zip --target $env:GITHUB_SHA --title "FFmpeg $ver (LGPL shared, win64)" --notes-file $notesFile
+          if ($LASTEXITCODE -ne 0) { throw "创建 Release 失败（exit=$LASTEXITCODE）" }
           Write-Host "Release 已完成：$tag"
